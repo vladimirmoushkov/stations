@@ -1,6 +1,6 @@
 # PX13 development and work access
 
-Start with the [minimum PX13 setup](README.md#level-1--minimum-px13-setup), then choose the sections you need. The terminal commands use Fish unless marked Bash.
+Start with the [minimum PX13 setup](assus_px13/README.md#level-1--minimum-px13-setup), then choose the sections you need. The terminal commands use Fish unless marked Bash.
 
 - [Set up OpenVPN](#set-up-openvpn)
 - [Connect to Windows with FreeRDP](#connect-to-windows-with-freerdp)
@@ -207,6 +207,183 @@ dotnet --list-sdks
 dotnet --list-runtimes
 ```
 
+### Map a mouse thumb wheel to volume (horizontal scroll)
+
+Use Input Remapper to turn a mouse thumb wheel (horizontal scroll) into volume down/up on GNOME Wayland. It reads `evdev` and injects keys through a virtual `uinput` keyboard, so it works on Wayland where `xbindkeys`, `xev` button numbers, and other X11 remappers do not.
+
+Solaar’s thumb-wheel diversion is not a general substitute: `thumb-scroll-mode` and `thumb_wheel_up`/`thumb_wheel_down` rules require HID++ feature `0x2150` (`THUMB_WHEEL`), which is only on newer Logitech mice (for example MX Master 3S/4). It is absent on an original MX Master (`4071`) and on generic 2.4 GHz mice, both of which already report standard `REL_HWHEEL` scroll events.
+
+The preset below maps `REL_HWHEEL` (`EV_REL` code `6`) to `KEY_VOLUMEDOWN` and `KEY_VOLUMEUP`, disables `REL_HWHEEL_HI_RES` (code `12`) so pages do not scroll sideways, and tunes wheel release timing so fast ticks are not merged into one press.
+
+#### Install Input Remapper
+
+Input Remapper is in the AUR (`input-remapper`), not the official Arch/CachyOS repositories. Install it with the CachyOS Package Installer (with AUR enabled), an AUR helper, or directly with `makepkg`. These commands build it from the AUR checkout, enable the background service, and reload udev rules.
+
+```fish
+sudo pacman -S --needed git base-devel
+set -l ir_build (mktemp -d)
+git clone https://aur.archlinux.org/input-remapper.git "$ir_build/input-remapper"
+and cd "$ir_build/input-remapper"
+and makepkg -si
+cd ~
+sudo systemctl enable --now input-remapper.service
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+input-remapper-control --command autoload
+```
+
+Running the daemon alone does not inject any preset. A preset only runs after `autoload` (at login, on hotplug, or when called manually), when its group state is `RUNNING`. If you restart `input-remapper.service` manually, run `input-remapper-control --command autoload` afterwards.
+
+#### Find which device owns the thumb wheel
+
+Do not assume the node from the device name or `/proc/bus/input/devices` order — a PC can have several paired mice (for example a `Logitech MX Master` on a receiver and an active `2.4G Wireless Device` mouse), and only one reports your thumb wheel. While Input Remapper is injecting, it grabs the physical device exclusively, so other readers see nothing from it. The script below briefly stops the service, counts only horizontal-wheel (`REL_HWHEEL`) events for 6 seconds, and restarts it.
+
+Run this Fish block and scroll **only the thumb wheel** left and right while it listens. It works in Fish and Bash (`python3 -c` with a multiline single-quoted string).
+
+```fish
+sudo python3 -c '
+import evdev, select, subprocess, time
+from collections import Counter
+subprocess.run(["systemctl", "stop", "input-remapper.service"], check=False)
+try:
+    devs = {}
+    for p in evdev.list_devices():
+        d = evdev.InputDevice(p)
+        if 6 in d.capabilities(absinfo=False).get(2, []):
+            devs[d.fileno()] = d
+    print("Scroll ONLY the thumb wheel now (6 seconds)...", flush=True)
+    counts = Counter()
+    end = time.monotonic() + 6
+    while time.monotonic() < end:
+        ready, _, _ = select.select(list(devs), [], [], max(0, end - time.monotonic()))
+        for fd in ready:
+            for e in devs[fd].read():
+                if e.type == 2 and e.code == 6 and e.value != 0:
+                    counts[(devs[fd].path, devs[fd].name)] += 1
+finally:
+    subprocess.run(["systemctl", "start", "input-remapper.service"], check=False)
+for (path, name), n in counts.most_common():
+    print(f"{path} | {name} | REL_HWHEEL events: {n}")
+'
+```
+
+Pick the `/dev/input/eventN` path with the clear `REL_HWHEEL` count from your thumb wheel (for example `/dev/input/event8`). If several mice respond, run the block again and scroll only the mouse you want to configure.
+
+#### Create and autoload the volume preset
+
+Replace `/dev/input/event8` below with the path from the previous step and run the block. The script computes the exact `origin_hash` with Input Remapper’s own helper, resolves the group the way Input Remapper does (one group can contain several `eventN` interfaces of the same USB device), writes `thumb-volume.json`, adds it to `autoload` without touching other presets, returns ownership of the config files to your user, restarts the service, and runs `autoload` as your user.
+
+Every mapping stores `origin_hash`: Input Remapper matches on `(type, code, origin_hash)`, so omitting it logs a warning and never triggers the mapping.
+
+```fish
+sudo python3 -c '
+import json, os, pwd, shutil, subprocess, sys, time
+import evdev
+from inputremapper import groups as groups_mod
+from inputremapper.configs.paths import PathUtils
+from inputremapper.utils import get_device_hash
+
+event_path = sys.argv[1]
+user = os.environ.get("SUDO_USER") or pwd.getpwuid(1000).pw_name
+home = pwd.getpwnam(user).pw_dir
+config_dir = os.path.join(home, ".config", "input-remapper-2")
+config_file = os.path.join(config_dir, "config.json")
+
+d = evdev.InputDevice(event_path)
+ohash = get_device_hash(d)
+d.close()
+
+groups_mod.groups.refresh()
+group = groups_mod.groups.find(path=event_path)
+if group is None:
+    raise SystemExit("No input-remapper group contains " + event_path)
+
+def hwheel(threshold, symbol):
+    return {
+        "input_combination": [{"type": 2, "code": 6, "origin_hash": ohash, "analog_threshold": threshold}],
+        "target_uinput": "keyboard",
+        "output_symbol": symbol,
+        "release_timeout": 0.004,
+        "rel_rate": 500,
+    }
+
+def hstop(threshold):
+    return {
+        "input_combination": [{"type": 2, "code": 12, "origin_hash": ohash, "analog_threshold": threshold}],
+        "target_uinput": "keyboard",
+        "output_symbol": "disable",
+    }
+
+preset = [
+    hwheel(-1, "KEY_VOLUMEUP"),
+    hwheel(1, "KEY_VOLUMEDOWN"),
+    hstop(-1),
+    hstop(1),
+]
+
+preset_dir = os.path.join(config_dir, "presets", PathUtils.sanitize_path_component(group.name))
+os.makedirs(preset_dir, exist_ok=True)
+with open(os.path.join(preset_dir, "thumb-volume.json"), "w") as f:
+    json.dump(preset, f, indent=4)
+    f.write("\n")
+
+cfg = {}
+if os.path.exists(config_file):
+    with open(config_file) as f:
+        cfg = json.load(f)
+cfg["version"] = "2.2.1"
+cfg.setdefault("autoload", {})[group.key] = "thumb-volume"
+with open(config_file, "w") as f:
+    json.dump(cfg, f, indent=4)
+    f.write("\n")
+
+shutil.chown(config_dir, user=user, group=user)
+presets_root = os.path.join(config_dir, "presets")
+shutil.chown(presets_root, user=user, group=user)
+shutil.chown(preset_dir, user=user, group=user)
+for root, dirs, files in os.walk(presets_root):
+    for name in files:
+        shutil.chown(os.path.join(root, name), user=user, group=user)
+
+subprocess.run(["systemctl", "enable", "--now", "input-remapper.service"], check=True)
+subprocess.run(["systemctl", "restart", "input-remapper.service"], check=True)
+subprocess.run(["runuser", "-u", user, "--", "input-remapper-control", "--command", "autoload"], check=True)
+time.sleep(2)
+state = subprocess.run([
+    "gdbus", "call", "--system", "--dest", "inputremapper.Control",
+    "--object-path", "/inputremapper/Control",
+    "--method", "inputremapper.Control.get_state", group.key,
+], capture_output=True, text=True)
+print("Group:", group.key, "| origin_hash:", ohash, "| state:", state.stdout.strip())
+' /dev/input/event8
+```
+
+The last line should end with `state: ('RUNNING',)`. If it says `('UNKNOWN',)`, presets were not loaded yet — run `input-remapper-control --command autoload`. If it is `RUNNING` but volume still does not move, check `journalctl -u input-remapper -n 50 --no-pager` for mapping or device errors. Watch the live volume level while scrolling with `wpctl get-volume @DEFAULT_AUDIO_SINK@`.
+
+Two `input-remapper-control` gotchas: plain `autoload` works without sudo, but passing `--device "<name>"` as a regular user can fail with `Did not find any input device` because it enumerates `/dev/input` locally. Use `autoload` without `--device`, or run `input-remapper-control` with `sudo`.
+
+#### Direction, speed, backup, and reuse
+
+The mapping survives reboots and replugging without edits. It keys off the group name and `origin_hash` (derived from device capabilities and name), not `/dev/input/eventN` numbers. At login `/etc/xdg/autostart/input-remapper-autoload.desktop` runs `autoload`, and udev rules reapply it on hotplug.
+
+The generated files are:
+
+- `~/.config/input-remapper-2/config.json` — maps the group key to preset `thumb-volume` under `autoload`.
+- `~/.config/input-remapper-2/presets/<group name>/thumb-volume.json` — the four mappings (two volume directions, two disabled hi-res directions).
+
+To adjust it, edit `thumb-volume.json` and run `input-remapper-control --command autoload`, or edit it in the Input Remapper GUI for that group and preset and click **Apply**.
+
+- **Wrong direction:** swap `output_symbol` between the `analog_threshold: -1` and `analog_threshold: 1` entries (`KEY_VOLUMEUP` ↔ `KEY_VOLUMEDOWN`).
+- **Bigger steps per tick:** use `"output_symbol": "repeat(2, key(KEY_VOLUMEUP))"` (and `KEY_VOLUMEDOWN`) to send two volume presses per tick, or change `release_timeout` to merge fewer or more fast ticks. The GNOME media-key step itself is about 6% per key press on this setup.
+- **Scroll acceleration feel:** `rel_rate: 500` and `release_timeout: 0.004` let Input Remapper release the wheel input between detents within about 4 ms, so fast spins send many volume presses per second while slow detents still move one step.
+- **Back up or copy to another install:**
+
+  ```fish
+  tar -czf ~/input-remapper-backup.tar.gz -C ~/.config input-remapper-2
+  ```
+
+  Extract into `~/.config` on the target machine, install Input Remapper, and enable `input-remapper.service`. If the mouse model, firmware report descriptor, or kernel capabilities differ on that machine, `origin_hash` can differ — rerun the find and preset scripts above for that device.
+
 ## Install Zed and add its launcher
 
 Run the official installer as your normal user. It installs the editor and creates the FreeDesktop launcher at `~/.local/share/applications/dev.zed.Zed.desktop`. [Zed installation](https://zed.dev/docs/installation) · [Zed launcher setup](https://zed.dev/docs/linux)
@@ -288,7 +465,7 @@ If dictation works in Text Editor and you need it in a terminal that accepts **C
 
 ## Add local LLM capabilities
 
-The reference setup uses the Ryzen AI Max+ 395, Radeon 8060S with 32 GiB of reserved VRAM, Unsloth’s Qwen 4 35B-A3B `UD-Q8_K_XL`, and OpenCode Desktop 2.4.5. The Q8 model shards total about 62 GB on disk. Allow extra disk space for the build and system RAM for the CPU-side tensors. If you already have the plain Q8 service on port 8080, go directly to [Add Looped Qwen 4 to OpenCode](#add-looped-qwen-4-to-opencode). If memory is tight, [try a smaller model](#try-a-smaller-model-first) or bring up the plain service at a 32K context. [PX13 VRAM settings](README.md#change-reserved-vram) · [Unsloth Q8 GGUF files](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-Q8_K_XL)
+The reference setup uses the Ryzen AI Max+ 395, Radeon 8060S with 32 GiB of reserved VRAM, Unsloth’s Qwen 4 35B-A3B `UD-Q8_K_XL`, and OpenCode Desktop 2.4.5. The Q8 model shards total about 62 GB on disk. Allow extra disk space for the build and system RAM for the CPU-side tensors. If you already have the plain Q8 service on port 8080, go directly to [Add Looped Qwen 4 to OpenCode](#add-looped-qwen-4-to-opencode). If memory is tight, [try a smaller model](#try-a-smaller-model-first) or bring up the plain service at a 32K context. [PX13 VRAM settings](assus_px13/README.md#change-reserved-vram) · [Unsloth Q8 GGUF files](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-Q8_K_XL)
 
 ### Build llama.cpp with Vulkan
 
