@@ -6,7 +6,7 @@ The reference systems run **CachyOS**, **GNOME on Wayland**, and **Fish** as the
 
 ## Focus
 
-- **Common workstation setup** — work VPN and Remote Desktop access, developer tools, editors, coding assistants, dictation, and small GNOME productivity customizations shared across machines.
+- **Common workstation setup** — work VPN and Remote Desktop access, GNOME input and dictation utilities, developer tools, editors, and desktop AI clients shared across machines.
 - **Hardware-specific OS bring-up** — firmware settings, kernel quirks, audio and input fixes, and GNOME integration for a specific laptop or desktop under its station folder.
 - **Verified, copy-pasteable procedures** — steps are tested on a live machine rather than written as generic guesses, including failure modes and permission traps.
 - **Reversible changes** — checks, backups, and rollback or removal steps where a setting touches drivers, services, or input devices.
@@ -16,33 +16,31 @@ The reference systems run **CachyOS**, **GNOME on Wayland**, and **Fish** as the
 
 | Path | Focus |
 | --- | --- |
-| [`README.md`](README.md) | **Common workstation and development setup** — this guide: VPN and Remote Desktop, developer tools, thumb-wheel controls, Zed, Claude/Codex, Hex dictation, and the station index. |
+| [`README.md`](README.md) | **Work access and desktop setup** — this guide: OpenVPN, FreeRDP/Remote Desktop, VPN Remote Desktop tray, Input Remapper thumb-wheel controls, and Hex dictation. |
+| [`DEVELOPMENT.md`](DEVELOPMENT.md) | **Development tools** — Node.js/htop/mc, Docker Compose/Buildx, .NET/ASP.NET Core, and Zed. |
+| [`llms-desktop.md`](llms-desktop.md) | **LLM desktop clients** — OpenCode Desktop/CLI, Claude Code, Claude Desktop Extra, and ChatGPT Desktop/Codex. |
 | [`assus_px13/README.md`](assus_px13/README.md) | **ASUS ProArt PX13 hardware setup** — dual boot baseline, SoundWire speaker fix, VRAM carveout presets and GNOME panel control, and infrared face unlock with Gaze. |
-| [`assus_px13/LOCAL-LLM.md`](assus_px13/LOCAL-LLM.md) | **PX13 local LLM capabilities** — station-specific llama.cpp Vulkan build, Qwen 4 serving, OpenCode integration, and experimental Looped Qwen 4 tuning. |
+| [`assus_px13/LOCAL-LLM.md`](assus_px13/LOCAL-LLM.md) | **PX13 local LLM capabilities** — station-specific llama.cpp Vulkan build, Qwen 4 serving, OpenCode local-provider integration, and Looped Qwen 4 tuning. |
 | [`keyboard-shortcuts/`](keyboard-shortcuts/README.md) | **GNOME keyboard and clipboard extension** — Super+C / Super+V, image-aware clipboard history, and window-menu shortcuts. |
 
 ```text
-README.md                        common workstation and development setup
+README.md                        work access and desktop setup
+DEVELOPMENT.md                   developer tools and Zed
+llms-desktop.md                  OpenCode, Claude, and ChatGPT setup
 assus_px13/
   README.md                      PX13 hardware bring-up
   LOCAL-LLM.md                   PX13 local LLM serving
 keyboard-shortcuts/README.md     GNOME extension notes
 ```
 
-## Development and work access
+## Work access and desktop setup
 
-The workstation setup below is shared across machines and does not depend on the PX13 hardware. Station folders hold hardware bring-up and hardware-specific capabilities such as [PX13 local LLM serving](assus_px13/LOCAL-LLM.md#add-local-llm-capabilities).
+The setup below is shared across machines and does not depend on the PX13 hardware. See [development tools](DEVELOPMENT.md) for coding toolchains and Zed, [LLM desktop clients](llms-desktop.md) for OpenCode, Claude, and ChatGPT, and station folders for hardware bring-up and hardware-specific capabilities such as [PX13 local LLM serving](assus_px13/LOCAL-LLM.md#add-local-llm-capabilities).
 
 - [Set up OpenVPN](#set-up-openvpn)
 - [Connect to Windows with FreeRDP](#connect-to-windows-with-freerdp)
 - [Install the VPN Remote Desktop tray](#install-the-vpn-remote-desktop-tray)
-- [Install developer tools](#install-developer-tools)
-  - [Node.js and terminal utilities](#nodejs-and-terminal-utilities)
-  - [Docker Compose and Buildx](#docker-compose-and-buildx)
-  - [.NET and ASP.NET Core](#net-and-aspnet-core)
-  - [Map mouse thumb wheel to volume and workspaces (horizontal scroll)](#map-mouse-thumb-wheel-to-volume-and-workspaces-horizontal-scroll)
-- [Install Zed and add its launcher](#install-zed-and-add-its-launcher)
-- [Install Claude and Codex](#install-claude-and-codex)
+- [Map mouse thumb wheel to volume and workspaces (horizontal scroll)](#map-mouse-thumb-wheel-to-volume-and-workspaces-horizontal-scroll)
 - [Set up local dictation with Hex](#set-up-local-dictation-with-hex)
 
 ## Set up OpenVPN
@@ -200,47 +198,7 @@ reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v fDi
 4. In **VPN**, select the original `.ovpn` export and enter your VPN username. The tray imports the profile and sets up the route. Use the NetworkManager prompt for your password and the current code from your separate authenticator. [VPN sign-in options](https://github.com/vladimirmoushkov/vpn-rdp-gnome#connect)
 5. In **Remote Desktop**, choose **Classic Windows** or **Microsoft Entra** and set the account and port. Choose **Connect VPN** first. Once the desktop is reachable, choose **Connect RDP** and complete any browser sign-in. The two buttons also let you verify which stage is failing. [RDP connection flow](https://github.com/vladimirmoushkov/vpn-rdp-gnome#connect)
 
-## Install developer tools
-
-### Node.js and terminal utilities
-
-The setup added Node.js, `htop` for process monitoring, and Midnight Commander (`mc`) for terminal file browsing.
-
-```fish
-sudo pacman -S --needed nodejs htop mc
-node --version
-command -v htop mc
-```
-
-### Docker Compose and Buildx
-
-Install Docker Engine and both plugins, start the service, and test it. The test downloads a small image. [Docker Engine Linux setup](https://docs.docker.com/engine/install/linux-postinstall/)
-
-```fish
-sudo pacman -Syu --needed docker docker-compose docker-buildx
-sudo systemctl enable --now docker.service
-sudo docker run --rm hello-world
-docker compose version
-docker buildx version
-```
-
-To reproduce the passwordless setup, add your user to the `docker` group. Membership gives root-equivalent control of the host. Sign out and back in, then rerun `docker run --rm hello-world` as your user. [Docker group permissions](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user)
-
-```fish
-sudo usermod -aG docker "$USER"
-```
-
-### .NET and ASP.NET Core
-
-Install the SDK, ASP.NET Core runtime, and targeting pack. The reference machine reported SDK **10.0.114** and runtime **10.0.14**. [Arch .NET packages](https://archlinux.org/packages/extra/x86_64/dotnet-core/)
-
-```fish
-sudo pacman -Syu --needed dotnet-sdk aspnet-runtime aspnet-targeting-pack
-dotnet --list-sdks
-dotnet --list-runtimes
-```
-
-### Map mouse thumb wheel to volume and workspaces (horizontal scroll)
+## Map mouse thumb wheel to volume and workspaces (horizontal scroll)
 
 Use Input Remapper to turn a mouse thumb wheel (horizontal scroll) into volume and workspace switching on GNOME Wayland:
 
@@ -252,7 +210,7 @@ It works at the `evdev`/`uinput` level, so it works on Wayland where `xbindkeys`
 
 The `Super` key is held on a keyboard while the thumb wheel is on a mouse — separate Input Remapper injection processes. To connect them, a tiny preset on the keyboard group tracks `KEY_LEFTMETA` (`EV_KEY` code `125`) into Input Remapper's cross-process shared variable `win_held`, and the mouse preset branches on `$win_held` in a macro.
 
-#### Check workspace keybindings
+### Check workspace keybindings
 
 The workspace switching uses GNOME's `switch-to-workspace-left` and `switch-to-workspace-right` bindings. On the reference machine they already include `<Super>Page_Up` and `<Super>Page_Down`.
 
@@ -268,7 +226,7 @@ gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-left "['<Supe
 gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-right "['<Super>Page_Down']"
 ```
 
-#### Install Input Remapper
+### Install Input Remapper
 
 Input Remapper is in the AUR (`input-remapper`), not the official Arch/CachyOS repositories. Install it with the CachyOS Package Installer (with AUR enabled), an AUR helper, or directly with `makepkg`. These commands build it from the AUR checkout, enable the background service, and reload udev rules.
 
@@ -287,7 +245,7 @@ input-remapper-control --command autoload
 
 Running the daemon alone does not inject any preset. A preset only runs after `autoload` (at login, on hotplug, or when called manually), when its group state is `RUNNING`. If you restart `input-remapper.service` manually, always run `input-remapper-control --command autoload` afterwards — a plain `systemctl restart` leaves presets in `UNKNOWN` state.
 
-#### Find the thumb-wheel mouse and the keyboard
+### Find the thumb-wheel mouse and the keyboard
 
 Do not assume the node from `/proc/bus/input/devices` order — a PC can have several paired mice or receivers (for example a `Logitech MX Master` and an active `2.4G Wireless Device` mouse), and only one reports the thumb wheel you use. While Input Remapper is injecting, it grabs the physical device exclusively, so other readers see nothing from it. The script below briefly stops the service, counts only horizontal-wheel (`REL_HWHEEL`) events for 6 seconds, and restarts it.
 
@@ -335,7 +293,7 @@ for p in sorted(evdev.list_devices()):
 '
 ```
 
-#### Create and autoload the presets
+### Create and autoload the presets
 
 Replace the two arguments at the bottom with your **mouse thumb-wheel event path** and **keyboard event path** (in that order), and run the block. The script computes `origin_hash` with Input Remapper's own helper and resolves each device group with Input Remapper's group discovery, so no event numbers are hardcoded inside the mappings. It also preserves any other autoloaded presets and returns config-file ownership to your user.
 
@@ -460,7 +418,7 @@ Both groups should report `('RUNNING',)`. If a group says `('UNKNOWN',)`, run `i
 
 Two `input-remapper-control` gotchas: plain `autoload` works without sudo, but passing `--device "<name>"` as a regular user can fail with `Did not find any input device` because it enumerates `/dev/input` locally. Use `autoload` without `--device`, or run `input-remapper-control` with `sudo`.
 
-#### Tune, verify, back up, and reuse
+### Tune, verify, back up, and reuse
 
 Test in order:
 
@@ -490,69 +448,6 @@ To tweak, edit the JSON and run `input-remapper-control --command autoload`, or 
 
   Extract into `~/.config` on the target machine, install Input Remapper, enable `input-remapper.service`, and run `input-remapper-control --command autoload`. If a mouse or keyboard model differs on that machine (or its capabilities differ), `origin_hash` differs — rerun the find and preset scripts above for that hardware.
 
-## Install Zed and add its launcher
-
-Run the official installer as your normal user. It installs the editor and creates the FreeDesktop launcher at `~/.local/share/applications/dev.zed.Zed.desktop`. [Zed installation](https://zed.dev/docs/installation) · [Zed launcher setup](https://zed.dev/docs/linux)
-
-```fish
-curl -f https://zed.dev/install.sh | sh
-```
-
-### Open Zed from GNOME
-
-Press **Super**, search for **Zed**, and open it. To pin it, right-click **Zed** and choose **Pin to Dash** (**Добавяне в „Любими“**). If search has trouble finding it, check that the installed file points to the executable and PNG icon in `~/.local/zed.app`. The launcher uses absolute paths, so GNOME can open Zed before you add it to Fish’s `PATH`. [GNOME application launcher](https://help.gnome.org/gnome-help/shell-apps-open.html)
-
-```fish
-rg '^(Name|TryExec|Exec|Icon)=' ~/.local/share/applications/dev.zed.Zed.desktop
-```
-
-### Run Zed from Fish
-
-Add the installer’s bin directory to your Fish path if you want the `zed` command in the terminal.
-
-```fish
-fish_add_path -U ~/.local/bin
-zed --version
-```
-
-### Put a shortcut on the desktop
-
-Install and enable **Desktop Icons NG (DING)** if you want an icon on the wallpaper. Then copy the existing launcher into the desktop directory. `xdg-user-dir` handles localized paths such as `~/Плот`. Right-click the copied icon and choose **Allow Launching**. [Desktop Icons NG for GNOME](https://extensions.gnome.org/extension/2087/desktop-icons-ng-ding/)
-
-```fish
-set -l zed_desktop (xdg-user-dir DESKTOP)
-install -m 755 ~/.local/share/applications/dev.zed.Zed.desktop "$zed_desktop/Zed.desktop"
-```
-
-## Install Claude and Codex
-
-### Claude Code in the terminal
-
-Install the `claude-code` package from the CachyOS repository. Verify the binary, open a project directory, then run `claude` and sign in when prompted. [Claude Code setup](https://code.claude.com/docs/en/setup)
-
-```fish
-sudo pacman -Syu --needed claude-code
-claude --version
-```
-
-### Claude Desktop with Extra
-
-In **CachyOS Package Installer**, enable AUR support and install `claude-desktop-extra`. This is the community package of Claude Desktop with the Linux **Settings → Extra** features. Press **Super**, search for **Claude**, and open it. The installed launcher already uses `claude-desktop`. [Claude Desktop Extra installation](https://github.com/patrickjaja/claude-desktop-extra#quick-install)
-
-```fish
-pacman -Q claude-desktop-extra
-```
-
-### ChatGPT Desktop and Codex
-
-The CachyOS package used here is `chatgpt-desktop-bin`. Install it, then open **ChatGPT** in GNOME and sign in to use Codex. The package also ships a Codex binary at `/usr/lib/chatgpt/resources/codex`. For a separate terminal installation that provides `codex` on your regular shell path, use the official Codex CLI installation instructions. [CachyOS desktop package](https://dashboard.cachyos.org/package/cachyos/x86_64/chatgpt-desktop-bin) · [ChatGPT on Linux](https://learn.chatgpt.com/docs/linux/linux-app) · [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)
-
-```fish
-sudo pacman -Syu --needed chatgpt-desktop-bin
-pacman -Q chatgpt-desktop-bin
-/usr/lib/chatgpt/resources/codex --version
-```
-
 ## Set up local dictation with Hex
 
 Install Hex from the AUR and add `wl-clipboard` for GNOME Wayland. The `hex-bin` package lists it as optional, so installing Hex alone can leave `wl-copy` missing. Use your AUR helper or install `hex-bin` through CachyOS Package Installer with AUR support. [Hex Linux installation](https://github.com/anomalyco/hex/blob/v3.7.0/docs/linux.md#aur) · [Wayland paste requirements](https://github.com/anomalyco/hex/blob/v3.7.0/docs/linux.md#native-wayland-requirements)
@@ -569,9 +464,8 @@ If the recording animation moves but no text appears, check **History** in Hex a
 
 If dictation works in Text Editor and you need it in a terminal that accepts **Ctrl+Shift+V**, enable **Labs → Terminal paste shortcut** in Hex and assign a separate dictation key. For Ptyxis with custom shortcuts, check its configured paste key in the [keyboard shortcuts guide](keyboard-shortcuts/README.md). [Hex clipboard and terminal paste](https://github.com/anomalyco/hex/blob/v3.7.0/docs/linux.md#L651-L658)
 
-
 ## Using these guides
 
-1. Start with the common setup above for workstation-wide tools, then open the matching station folder for hardware-specific steps.
+1. Start with this common workstation setup, then open the matching guide for development tools, desktop AI clients, or station hardware.
 2. Prefer the small, standalone sections over bulk-running an entire page. Commands are grouped so each feature can be installed and tested on its own.
 3. After changing services, udev rules, or input devices, run the verification commands in that section to confirm the active state — a running daemon alone does not always mean the configuration was applied.

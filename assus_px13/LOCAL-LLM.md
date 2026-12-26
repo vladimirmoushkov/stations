@@ -1,6 +1,6 @@
 # ASUS ProArt PX13 local LLM capabilities
 
-This station-specific guide covers local LLM serving on the **ASUS ProArt PX13** described in the [PX13 handbook](README.md). It depends on the PX13’s **Ryzen AI Max+ 395** and **Radeon 8060S** with large reserved VRAM. For shared work access, developer tools, editors, and coding assistants, see the [common development setup](../README.md#development-and-work-access).
+This station-specific guide covers local LLM serving on the **ASUS ProArt PX13** described in the [PX13 handbook](README.md). It depends on the PX13’s **Ryzen AI Max+ 395** and **Radeon 8060S** with large reserved VRAM. For shared work access, desktop utilities, developer tools, and desktop AI clients, see the [common workstation setup](../README.md#work-access-and-desktop-setup), [development tools](../DEVELOPMENT.md), and [LLM desktop clients](../llms-desktop.md).
 
 - [Add local LLM capabilities](#add-local-llm-capabilities)
   - [Add Looped Qwen 4 to OpenCode](#add-looped-qwen-4-to-opencode)
@@ -124,7 +124,7 @@ Exec=/usr/bin/xdg-open http://127.0.0.1:8080
 
 ### Connect OpenCode Desktop or CLI
 
-Install OpenCode **2.x**. The official download page provides a Linux x64 Desktop AppImage and separate CLI installation options. Desktop and CLI can share your global config. Merge the `local` provider into the top-level `providers` object of your existing `~/.config/opencode/opencode.json` or `opencode.jsonc`. This model entry supports text and tool calls. If you already have a provider named `local`, merge the model or pick a distinct provider ID. [OpenCode downloads](https://opencode.ai/docs/) · [OpenCode model configuration](https://opencode.ai/docs/models/) · [Reading keys from files](https://opencode.ai/docs/config/#files)
+Install OpenCode **2.x** using [LLM desktop clients](../llms-desktop.md#install-opencode-desktop-or-cli). Desktop and CLI can share your global config. Merge the `local` provider into the top-level `providers` object of your existing `~/.config/opencode/opencode.json` or `opencode.jsonc`. This model entry supports text and tool calls. If you already have a provider named `local`, merge the model or pick a distinct provider ID. [OpenCode model configuration](https://opencode.ai/docs/models/) · [Reading keys from files](https://opencode.ai/docs/config/#files)
 
 ```json
 {
@@ -174,7 +174,7 @@ and opencode run --model local/qwen4 \
     'Use the read tool on verification.txt and return its only line. Keep the file unchanged.'
 ```
 
-Look for OpenCode’s read-tool event and the reply `PX13_LOCAL_OK`. On the CachyOS `opencode-desktop-bin` 2.4.5 package, the bundled CLI is also available as `/usr/lib/opencode-desktop/opencode-cli`. Use that path with `--standalone` before `run` if you installed only that Desktop package.
+Look for OpenCode’s read-tool event and the reply `PX13_LOCAL_OK`. On CachyOS packages, the CLI is provided as `opencode`; the desktop package may bundle it at `/usr/share/opencode/opencode-cli`. Use that path with `--standalone` before `run` if you did not install the standalone CLI package.
 
 ### Add Looped Qwen 4 to OpenCode
 
