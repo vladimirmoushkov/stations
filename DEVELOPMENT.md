@@ -207,13 +207,33 @@ dotnet --list-sdks
 dotnet --list-runtimes
 ```
 
-### Map a mouse thumb wheel to volume (horizontal scroll)
+### Map mouse thumb wheel to volume and workspaces (horizontal scroll)
 
-Use Input Remapper to turn a mouse thumb wheel (horizontal scroll) into volume down/up on GNOME Wayland. It reads `evdev` and injects keys through a virtual `uinput` keyboard, so it works on Wayland where `xbindkeys`, `xev` button numbers, and other X11 remappers do not.
+Use Input Remapper to turn a mouse thumb wheel (horizontal scroll) into volume and workspace switching on GNOME Wayland:
 
-Solaar’s thumb-wheel diversion is not a general substitute: `thumb-scroll-mode` and `thumb_wheel_up`/`thumb_wheel_down` rules require HID++ feature `0x2150` (`THUMB_WHEEL`), which is only on newer Logitech mice (for example MX Master 3S/4). It is absent on an original MX Master (`4071`) and on generic 2.4 GHz mice, both of which already report standard `REL_HWHEEL` scroll events.
+- **Thumb wheel alone:** volume down/up (`KEY_VOLUMEDOWN` / `KEY_VOLUMEUP`).
+- **Hold Win (`Super`) + thumb wheel:** switch GNOME workspaces left/right with GNOME's normal live slide animation (`<Super>Page_Up` and `<Super>Page_Down`). One workspace switch per wheel tick.
+- **Tap Win or use Win shortcuts:** still behave normally, because the `Super` key itself is passed through.
 
-The preset below maps `REL_HWHEEL` (`EV_REL` code `6`) to `KEY_VOLUMEDOWN` and `KEY_VOLUMEUP`, disables `REL_HWHEEL_HI_RES` (code `12`) so pages do not scroll sideways, and tunes wheel release timing so fast ticks are not merged into one press.
+It works at the `evdev`/`uinput` level, so it works on Wayland where `xbindkeys`, `xev` button numbers, and other X11 tools do not. Solaar's thumb-wheel diversion is not a general substitute: `thumb-scroll-mode` and `thumb_wheel_up`/`thumb_wheel_down` rules require HID++ feature `0x2150` (`THUMB_WHEEL`), which is absent on an original MX Master (`4071`) and on generic 2.4 GHz mice. Both of those already emit standard `REL_HWHEEL` scroll events (`EV_REL` code `6`, with `REL_HWHEEL_HI_RES` code `12`).
+
+The `Super` key is held on a keyboard while the thumb wheel is on a mouse — separate Input Remapper injection processes. To connect them, a tiny preset on the keyboard group tracks `KEY_LEFTMETA` (`EV_KEY` code `125`) into Input Remapper's cross-process shared variable `win_held`, and the mouse preset branches on `$win_held` in a macro.
+
+#### Check workspace keybindings
+
+The workspace switching uses GNOME's `switch-to-workspace-left` and `switch-to-workspace-right` bindings. On the reference machine they already include `<Super>Page_Up` and `<Super>Page_Down`.
+
+```fish
+gsettings get org.gnome.desktop.wm.keybindings switch-to-workspace-left
+gsettings get org.gnome.desktop.wm.keybindings switch-to-workspace-right
+```
+
+If `<Super>Page_Up` or `<Super>Page_Down` is not in those arrays, add them before testing:
+
+```fish
+gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-left "['<Super>Page_Up']"
+gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-right "['<Super>Page_Down']"
+```
 
 #### Install Input Remapper
 
@@ -232,13 +252,13 @@ sudo udevadm trigger
 input-remapper-control --command autoload
 ```
 
-Running the daemon alone does not inject any preset. A preset only runs after `autoload` (at login, on hotplug, or when called manually), when its group state is `RUNNING`. If you restart `input-remapper.service` manually, run `input-remapper-control --command autoload` afterwards.
+Running the daemon alone does not inject any preset. A preset only runs after `autoload` (at login, on hotplug, or when called manually), when its group state is `RUNNING`. If you restart `input-remapper.service` manually, always run `input-remapper-control --command autoload` afterwards — a plain `systemctl restart` leaves presets in `UNKNOWN` state.
 
-#### Find which device owns the thumb wheel
+#### Find the thumb-wheel mouse and the keyboard
 
-Do not assume the node from the device name or `/proc/bus/input/devices` order — a PC can have several paired mice (for example a `Logitech MX Master` on a receiver and an active `2.4G Wireless Device` mouse), and only one reports your thumb wheel. While Input Remapper is injecting, it grabs the physical device exclusively, so other readers see nothing from it. The script below briefly stops the service, counts only horizontal-wheel (`REL_HWHEEL`) events for 6 seconds, and restarts it.
+Do not assume the node from `/proc/bus/input/devices` order — a PC can have several paired mice or receivers (for example a `Logitech MX Master` and an active `2.4G Wireless Device` mouse), and only one reports the thumb wheel you use. While Input Remapper is injecting, it grabs the physical device exclusively, so other readers see nothing from it. The script below briefly stops the service, counts only horizontal-wheel (`REL_HWHEEL`) events for 6 seconds, and restarts it.
 
-Run this Fish block and scroll **only the thumb wheel** left and right while it listens. It works in Fish and Bash (`python3 -c` with a multiline single-quoted string).
+Run this block and scroll **only the thumb wheel** left and right while it listens:
 
 ```fish
 sudo python3 -c '
@@ -267,13 +287,26 @@ for (path, name), n in counts.most_common():
 '
 ```
 
-Pick the `/dev/input/eventN` path with the clear `REL_HWHEEL` count from your thumb wheel (for example `/dev/input/event8`). If several mice respond, run the block again and scroll only the mouse you want to configure.
+Pick the `/dev/input/eventN` path with the clear `REL_HWHEEL` count from your thumb wheel (for example `/dev/input/event8`).
 
-#### Create and autoload the volume preset
+Next, list keyboard nodes that report `KEY_A` (code `30`) and `KEY_LEFTMETA` (code `125`), and pick the path for the keyboard you type on (for example `Logitech K800`):
 
-Replace `/dev/input/event8` below with the path from the previous step and run the block. The script computes the exact `origin_hash` with Input Remapper’s own helper, resolves the group the way Input Remapper does (one group can contain several `eventN` interfaces of the same USB device), writes `thumb-volume.json`, adds it to `autoload` without touching other presets, returns ownership of the config files to your user, restarts the service, and runs `autoload` as your user.
+```fish
+sudo python3 -c '
+import evdev
+for p in sorted(evdev.list_devices()):
+    d = evdev.InputDevice(p)
+    caps = d.capabilities(absinfo=False).get(1, [])
+    if 30 in caps and 125 in caps:
+        print(d.path, "|", d.name, "|", d.uniq)
+'
+```
 
-Every mapping stores `origin_hash`: Input Remapper matches on `(type, code, origin_hash)`, so omitting it logs a warning and never triggers the mapping.
+#### Create and autoload the presets
+
+Replace the two arguments at the bottom with your **mouse thumb-wheel event path** and **keyboard event path** (in that order), and run the block. The script computes `origin_hash` with Input Remapper's own helper and resolves each device group with Input Remapper's group discovery, so no event numbers are hardcoded inside the mappings. It also preserves any other autoloaded presets and returns config-file ownership to your user.
+
+Every mapping stores `origin_hash`. Input Remapper keys event callbacks by `(type, code, origin_hash)`, so omitting `origin_hash` causes the mappings never to fire.
 
 ```fish
 sudo python3 -c '
@@ -283,106 +316,146 @@ from inputremapper import groups as groups_mod
 from inputremapper.configs.paths import PathUtils
 from inputremapper.utils import get_device_hash
 
-event_path = sys.argv[1]
+mouse_path, kb_path = sys.argv[1], sys.argv[2]
 user = os.environ.get("SUDO_USER") or pwd.getpwuid(1000).pw_name
 home = pwd.getpwnam(user).pw_dir
 config_dir = os.path.join(home, ".config", "input-remapper-2")
 config_file = os.path.join(config_dir, "config.json")
+presets_root = os.path.join(config_dir, "presets")
 
-d = evdev.InputDevice(event_path)
-ohash = get_device_hash(d)
-d.close()
+def hash_for(path):
+    d = evdev.InputDevice(path)
+    h = get_device_hash(d)
+    d.close()
+    return h
+
+def group_for(path):
+    g = groups_mod.groups.find(path=path)
+    if g is None:
+        raise SystemExit("No input-remapper group contains " + path)
+    return g
 
 groups_mod.groups.refresh()
-group = groups_mod.groups.find(path=event_path)
-if group is None:
-    raise SystemExit("No input-remapper group contains " + event_path)
+mouse_group = group_for(mouse_path)
+kb_group = group_for(kb_path)
+ms_hash = hash_for(mouse_path)
+kb_hash = hash_for(kb_path)
 
-def hwheel(threshold, symbol):
+def hwheel(threshold, then_macro, else_key):
     return {
-        "input_combination": [{"type": 2, "code": 6, "origin_hash": ohash, "analog_threshold": threshold}],
+        "input_combination": [{"type": 2, "code": 6, "origin_hash": ms_hash, "analog_threshold": threshold}],
         "target_uinput": "keyboard",
-        "output_symbol": symbol,
+        "output_symbol": f"if_eq($win_held, 1, {then_macro}, {else_key})",
         "release_timeout": 0.004,
         "rel_rate": 500,
+        "macro_key_sleep_ms": 0,
     }
 
 def hstop(threshold):
     return {
-        "input_combination": [{"type": 2, "code": 12, "origin_hash": ohash, "analog_threshold": threshold}],
+        "input_combination": [{"type": 2, "code": 12, "origin_hash": ms_hash, "analog_threshold": threshold}],
         "target_uinput": "keyboard",
         "output_symbol": "disable",
     }
 
-preset = [
-    hwheel(-1, "KEY_VOLUMEUP"),
-    hwheel(1, "KEY_VOLUMEDOWN"),
-    hstop(-1),
+mouse_preset = [
+    hwheel(-1, "key(KEY_PAGEUP)", "key(KEY_VOLUMEUP)"),
+    hwheel(1, "key(KEY_PAGEDOWN)", "key(KEY_VOLUMEDOWN)"),
     hstop(1),
+    hstop(-1),
 ]
 
-preset_dir = os.path.join(config_dir, "presets", PathUtils.sanitize_path_component(group.name))
-os.makedirs(preset_dir, exist_ok=True)
-with open(os.path.join(preset_dir, "thumb-volume.json"), "w") as f:
-    json.dump(preset, f, indent=4)
-    f.write("\n")
+# Read/write JSON helper that keeps all ownership with the invoking user
+def load_json(path, fallback):
+    if os.path.exists(path):
+        with open(path) as f:
+            return json.load(f)
+    return fallback
 
-cfg = {}
-if os.path.exists(config_file):
-    with open(config_file) as f:
-        cfg = json.load(f)
+def save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(data, f, indent=4)
+        f.write("\n")
+    for root, dirs, files in os.walk(presets_root):
+        shutil.chown(root, user=user, group=user)
+        for name in dirs + files:
+            shutil.chown(os.path.join(root, name), user=user, group=user)
+    shutil.chown(config_dir, user=user, group=user)
+
+save_json(os.path.join(presets_root, PathUtils.sanitize_path_component(mouse_group.name), "thumb-volume.json"), mouse_preset)
+
+kb_preset_dir = os.path.join(presets_root, PathUtils.sanitize_path_component(kb_group.name))
+kb_preset_path = os.path.join(kb_preset_dir, "win-track.json")
+kb_preset = load_json(kb_preset_path, [])
+kb_preset = [m for m in kb_preset if m.get("input_combination", [{}])[0].get("origin_hash") != kb_hash]
+kb_preset.append({
+    "input_combination": [{"type": 1, "code": 125, "origin_hash": kb_hash}],
+    "target_uinput": "keyboard",
+    "output_symbol": "key_down(KEY_LEFTMETA).set(win_held, 1).hold().key_up(KEY_LEFTMETA).set(win_held, 0)",
+    "macro_key_sleep_ms": 0,
+})
+save_json(kb_preset_path, kb_preset)
+
+cfg = load_json(config_file, {})
 cfg["version"] = "2.2.1"
-cfg.setdefault("autoload", {})[group.key] = "thumb-volume"
+autoload = cfg.setdefault("autoload", {})
+autoload[mouse_group.key] = "thumb-volume"
+autoload[kb_group.key] = "win-track"
+os.makedirs(config_dir, exist_ok=True)
 with open(config_file, "w") as f:
     json.dump(cfg, f, indent=4)
     f.write("\n")
-
+shutil.chown(config_file, user=user, group=user)
 shutil.chown(config_dir, user=user, group=user)
-presets_root = os.path.join(config_dir, "presets")
-shutil.chown(presets_root, user=user, group=user)
-shutil.chown(preset_dir, user=user, group=user)
-for root, dirs, files in os.walk(presets_root):
-    for name in files:
-        shutil.chown(os.path.join(root, name), user=user, group=user)
 
 subprocess.run(["systemctl", "enable", "--now", "input-remapper.service"], check=True)
 subprocess.run(["systemctl", "restart", "input-remapper.service"], check=True)
 subprocess.run(["runuser", "-u", user, "--", "input-remapper-control", "--command", "autoload"], check=True)
 time.sleep(2)
-state = subprocess.run([
-    "gdbus", "call", "--system", "--dest", "inputremapper.Control",
-    "--object-path", "/inputremapper/Control",
-    "--method", "inputremapper.Control.get_state", group.key,
-], capture_output=True, text=True)
-print("Group:", group.key, "| origin_hash:", ohash, "| state:", state.stdout.strip())
-' /dev/input/event8
+for key in (mouse_group.key, kb_group.key):
+    state = subprocess.run([
+        "gdbus", "call", "--system", "--dest", "inputremapper.Control",
+        "--object-path", "/inputremapper/Control",
+        "--method", "inputremapper.Control.get_state", key,
+    ], capture_output=True, text=True)
+    print(key, "->", state.stdout.strip(), state.stderr.strip())
+' /dev/input/event8 /dev/input/event17
 ```
 
-The last line should end with `state: ('RUNNING',)`. If it says `('UNKNOWN',)`, presets were not loaded yet — run `input-remapper-control --command autoload`. If it is `RUNNING` but volume still does not move, check `journalctl -u input-remapper -n 50 --no-pager` for mapping or device errors. Watch the live volume level while scrolling with `wpctl get-volume @DEFAULT_AUDIO_SINK@`.
+Both groups should report `('RUNNING',)`. If a group says `('UNKNOWN',)`, run `input-remapper-control --command autoload` again. To add a second keyboard, rerun the same block with the same mouse path and the other keyboard's event path — `win-track.json` keeps mappings from different keyboard groups separate and merges repeat runs for the same group.
 
 Two `input-remapper-control` gotchas: plain `autoload` works without sudo, but passing `--device "<name>"` as a regular user can fail with `Did not find any input device` because it enumerates `/dev/input` locally. Use `autoload` without `--device`, or run `input-remapper-control` with `sudo`.
 
-#### Direction, speed, backup, and reuse
+#### Tune, verify, back up, and reuse
 
-The mapping survives reboots and replugging without edits. It keys off the group name and `origin_hash` (derived from device capabilities and name), not `/dev/input/eventN` numbers. At login `/etc/xdg/autostart/input-remapper-autoload.desktop` runs `autoload`, and udev rules reapply it on hotplug.
+Test in order:
 
-The generated files are:
+1. Tap **Win** alone — Activities Overview should open and close as usual.
+2. Scroll the thumb wheel without modifiers — volume should change (`wpctl get-volume @DEFAULT_AUDIO_SINK@` confirms the level), and pages must not scroll horizontally.
+3. Hold **Win** and scroll the thumb wheel — GNOME should slide left and right through workspaces. Release Win and scroll again to confirm volume control returns immediately.
 
-- `~/.config/input-remapper-2/config.json` — maps the group key to preset `thumb-volume` under `autoload`.
-- `~/.config/input-remapper-2/presets/<group name>/thumb-volume.json` — the four mappings (two volume directions, two disabled hi-res directions).
+The mappings survive reboots and replugging: they key off the group name and `origin_hash` (derived from device capabilities and name), not `/dev/input/eventN` numbers. At login `/etc/xdg/autostart/input-remapper-autoload.desktop` runs `autoload`, and udev rules reapply it on hotplug.
 
-To adjust it, edit `thumb-volume.json` and run `input-remapper-control --command autoload`, or edit it in the Input Remapper GUI for that group and preset and click **Apply**.
+Generated files live under `~/.config/input-remapper-2/`:
 
-- **Wrong direction:** swap `output_symbol` between the `analog_threshold: -1` and `analog_threshold: 1` entries (`KEY_VOLUMEUP` ↔ `KEY_VOLUMEDOWN`).
-- **Bigger steps per tick:** use `"output_symbol": "repeat(2, key(KEY_VOLUMEUP))"` (and `KEY_VOLUMEDOWN`) to send two volume presses per tick, or change `release_timeout` to merge fewer or more fast ticks. The GNOME media-key step itself is about 6% per key press on this setup.
-- **Scroll acceleration feel:** `rel_rate: 500` and `release_timeout: 0.004` let Input Remapper release the wheel input between detents within about 4 ms, so fast spins send many volume presses per second while slow detents still move one step.
+- `config.json` — maps group keys to `thumb-volume` and `win-track` under `autoload`.
+- `presets/<mouse group>/thumb-volume.json` — conditional volume/workspace mappings plus two disabled hi-res mappings.
+- `presets/<keyboard group>/win-track.json` — the `KEY_LEFTMETA` tracker macro. It presses `Super` immediately on key-down, records `win_held = 1`, waits on `hold()` until release, then releases `Super` and sets `win_held = 0`. Input Remapper also releases tracked pressed keys in `reset()` if injection stops mid-hold.
+
+To tweak, edit the JSON and run `input-remapper-control --command autoload`, or edit in the Input Remapper GUI for those groups and presets and click **Apply**:
+
+- **Swap workspace direction:** swap `key(KEY_PAGEUP)` and `key(KEY_PAGEDOWN)` in the two mouse `then` branches.
+- **Swap volume direction:** swap `key(KEY_VOLUMEUP)` and `key(KEY_VOLUMEDOWN)` in the two mouse `else` arguments.
+- **Bigger volume steps:** use `key(KEY_VOLUMEUP)` replaced by `repeat(2, key(KEY_VOLUMEUP))` (and `KEY_VOLUMEDOWN`) inside the `else` branch, keeping `macro_key_sleep_ms: 0`.
+- **Volume-only (no Win switching):** set the mouse `output_symbol` back to `key(KEY_VOLUMEUP)` / `key(KEY_VOLUMEDOWN)` and remove the `win-track` entries from `config.json` `autoload`, then run `autoload`.
 - **Back up or copy to another install:**
 
   ```fish
   tar -czf ~/input-remapper-backup.tar.gz -C ~/.config input-remapper-2
   ```
 
-  Extract into `~/.config` on the target machine, install Input Remapper, and enable `input-remapper.service`. If the mouse model, firmware report descriptor, or kernel capabilities differ on that machine, `origin_hash` can differ — rerun the find and preset scripts above for that device.
+  Extract into `~/.config` on the target machine, install Input Remapper, enable `input-remapper.service`, and run `input-remapper-control --command autoload`. If a mouse or keyboard model differs on that machine (or its capabilities differ), `origin_hash` differs — rerun the find and preset scripts above for that hardware.
 
 ## Install Zed and add its launcher
 
